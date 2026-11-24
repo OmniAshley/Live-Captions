@@ -9,7 +9,7 @@ SOURCE_LANGUAGE = os.getenv(
 
 # Language of the translated subtitles.
 TARGET_LANGUAGE = os.getenv(
-    "LIVECAPTION_TARGET", "it"
+    "LIVECAPTION_TARGET", "en"
 ).lower()
 
 # Translate interim results as well as final ones.
