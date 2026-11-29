@@ -11,6 +11,7 @@ DEFAULT_PAIRS = [
     "es_en",
     "de_en",
     "ja_en",
+    "hi_en",
 ]
 
 SAMPLES = {
@@ -19,6 +20,7 @@ SAMPLES = {
     "es": "Hola, ¿cómo estás hoy?",
     "de": "Hallo, wie geht es dir heute?",
     "ja": "こんにちは。お元気ですか？",
+    "hi": "नमस्ते, आज आप कैसे हैं?",
     "en": "Hello, how are you today?",
 }
 
