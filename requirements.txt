@@ -1,0 +1,8 @@
+# Tested with Python 3.11 and the existing live-captions Conda environment.
+numpy>=1.24,<3
+soxr>=0.3.7,<2
+requests>=2.31,<3
+webrtcvad-wheels>=2.0.11,<3
+PyAudioWPatch>=0.2.12.6,<0.3; sys_platform == "win32"
+PySide6>=6.6,<7
+argostranslate>=1.11,<2
