@@ -1,0 +1,64 @@
+{
+  "audio": {
+    "device": null,
+    "channel": null,
+    "gain": 1.0,
+    "frames_per_buffer": 1024
+  },
+  "vad": {
+    "mode": 2,
+    "min_rms": 0.002,
+    "start_trigger_ms": 60,
+    "pre_roll_ms": 240,
+    "end_silence_ms": 600,
+    "min_speech_ms": 240,
+    "max_speech_seconds": 12.0,
+    "previews": false,
+    "first_preview_ms": 2400,
+    "preview_interval_ms": 1600
+  },
+  "whisper": {
+    "url": "http://127.0.0.1:8080/inference",
+    "language": "hi",
+    "connect_timeout": 3.0,
+    "read_timeout": 90.0,
+    "beam_size": 5,
+    "temperature": 0.0,
+    "temperature_inc": 0.0,
+    "no_speech_threshold": 0.6,
+    "logprob_threshold": -1.0,
+    "entropy_threshold": 2.4,
+    "prompt": "",
+    "language_probabilities": false
+  },
+  "quality": {
+    "enabled": true,
+    "min_avg_logprob": -1.0,
+    "max_no_speech_prob": 0.6,
+    "max_chars_per_second": 50.0,
+    "repetition_limit": 4
+  },
+  "translation": {
+    "backend": "argos",
+    "target": "en",
+    "translate_previews": false,
+    "allow_pivot": false,
+    "chunk_type": "MINISBD",
+    "device": "cpu"
+  },
+  "overlay": {
+    "mode": "bilingual",
+    "screen": 0,
+    "bottom_margin": 100,
+    "preview_hold_ms": 2500,
+    "final_hold_ms": 5000
+  },
+  "diagnostics": {
+    "directory": "logs",
+    "level": "INFO",
+    "save_audio": false,
+    "max_audio_clips": 50,
+    "meter_interval_seconds": 2.0
+  },
+  "max_pending_finals": 8
+}
