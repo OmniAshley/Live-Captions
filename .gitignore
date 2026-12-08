@@ -66,6 +66,9 @@ ggml-*.bin
 /temp/
 /output/
 
+# Personal tuning; copy config.example.json to this path.
+/config.local.json
+
 # ==========================================
 # Python packaging
 # ==========================================
