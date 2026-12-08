@@ -1,25 +1,10 @@
-
+"""Incremental speech segmentation with configurable timings and explicit EOF flush."""
 from collections import deque
 from dataclasses import dataclass
+from math import ceil
 
-import webrtcvad
-
-from audio.frames import AudioFrame, SAMPLE_RATE, FRAME_MS
-
-
-# Initial performance configuration.
-VAD_MODE = 2
-
-START_TRIGGER_MS = 60
-PRE_ROLL_MS = 200
-
-END_SILENCE_MS = 400
-MIN_SPEECH_MS = 200
-
-FIRST_PREVIEW_MS = 1200
-PREVIEW_INTERVAL_MS = 1200
-
-MAX_SPEECH_SECONDS = 6
+from audio.frames import AudioFrame, SAMPLE_RATE, FRAME_MS, FRAME_BYTES, pcm_levels
+from config import VadConfig
 
 
 @dataclass(frozen=True)
@@ -30,123 +15,83 @@ class SpeechClip:
     start_s: float
     end_s: float
     captured_at: float
+    speech_ms: int = 0
+    end_reason: str = ""
 
 
 class SpeechSegmenter:
-    """Incremental VAD-based speech segmentation."""
-
-    def __init__(self):
-        self.vad = webrtcvad.Vad(VAD_MODE)
-
-        self.pre_roll = deque(
-            maxlen=PRE_ROLL_MS // FRAME_MS
-        )
-
-        self.frames = []
+    def __init__(self, config=None, vad=None):
+        self.config = config or VadConfig()
+        if vad is None:
+            import webrtcvad
+            vad = webrtcvad.Vad(self.config.mode)
+        self.vad = vad
+        self.pre_roll = deque(maxlen=ceil(self.config.pre_roll_ms / FRAME_MS))
         self.utterance_id = 0
-
-        self.start_streak = 0
-        self.voiced_frames = 0
-        self.silent_frames = 0
-        self.last_preview_count = 0
-
-    def _make_clip(self, stage):
-        return SpeechClip(
-            utterance_id=self.utterance_id,
-            stage=stage,
-            pcm=b"".join(f.pcm for f in self.frames),
-            start_s=self.frames[0].start_s,
-            end_s=self.frames[-1].end_s,
-            captured_at=self.frames[-1].captured_at,
-        )
+        self.last_is_speech = False
+        self.last_rms = 0.0
+        self.discarded_short = 0
+        self._reset()
 
     def _reset(self):
         self.frames = []
         self.pre_roll.clear()
+        self.start_streak = self.voiced_frames = self.silent_frames = 0
+        self.last_preview_ms = 0
+        self.continuing = False
 
-        self.start_streak = 0
-        self.voiced_frames = 0
-        self.silent_frames = 0
-        self.last_preview_count = 0
+    def _make_clip(self, stage, reason=""):
+        return SpeechClip(self.utterance_id, stage, b"".join(f.pcm for f in self.frames),
+                          self.frames[0].start_s, self.frames[-1].end_s,
+                          self.frames[-1].captured_at, self.voiced_frames * FRAME_MS, reason)
 
-    def push(self, frame: AudioFrame) -> list[SpeechClip]:
+    def flush(self, reason="end_of_stream"):
         events = []
-
-        is_speech = self.vad.is_speech(
-            frame.pcm,
-            SAMPLE_RATE,
-        )
-
-        # Waiting for speech.
-        if not self.frames:
-            self.pre_roll.append(frame)
-
-            if is_speech:
-                self.start_streak += 1
+        if self.frames:
+            if self.voiced_frames * FRAME_MS >= self.config.min_speech_ms:
+                events.append(self._make_clip("final", reason))
             else:
-                self.start_streak = 0
-
-            trigger = START_TRIGGER_MS // FRAME_MS
-
-            if self.start_streak >= trigger:
-                self.utterance_id += 1
-
-                # Preserve audio just before detection.
-                self.frames = list(self.pre_roll)
-                self.pre_roll.clear()
-
-                self.voiced_frames = self.start_streak
-                self.silent_frames = 0
-                self.last_preview_count = 0
-
-            return events
-
-        # Recording an active speech segment.
-        self.frames.append(frame)
-
-        if is_speech:
-            self.voiced_frames += 1
-            self.silent_frames = 0
-        else:
-            self.silent_frames += 1
-
-        elapsed_ms = len(self.frames) * FRAME_MS
-
-        reached_pause = (
-            self.silent_frames * FRAME_MS
-            >= END_SILENCE_MS
-        )
-
-        reached_limit = (
-            elapsed_ms >= MAX_SPEECH_SECONDS * 1000
-        )
-
-        # Finalise after a pause or maximum duration.
-        if reached_pause or reached_limit:
-            if (
-                self.voiced_frames * FRAME_MS
-                >= MIN_SPEECH_MS
-            ):
-                events.append(
-                    self._make_clip("final")
-                )
-
-            self._reset()
-            return events
-
-        # Provisional recognition during speech.
-        preview_due = (
-            elapsed_ms >= FIRST_PREVIEW_MS
-            and elapsed_ms - self.last_preview_count * FRAME_MS
-            >= PREVIEW_INTERVAL_MS
-            and self.silent_frames < 3
-        )
-
-        if preview_due:
-            events.append(
-                self._make_clip("preview")
-            )
-
-            self.last_preview_count = len(self.frames)
-
+                self.discarded_short += 1
+        self._reset()
         return events
+
+    def push(self, frame: AudioFrame):
+        if len(frame.pcm) != FRAME_BYTES:
+            raise ValueError(f"VAD requires exactly {FRAME_BYTES} bytes per 20 ms frame")
+        self.last_rms = pcm_levels(frame.pcm)["rms"]
+        # Feed even quiet frames to WebRTC to preserve detector state.
+        detected = self.vad.is_speech(frame.pcm, SAMPLE_RATE)
+        speech = self.last_is_speech = detected and self.last_rms >= self.config.min_rms
+        if not self.frames:
+            self.pre_roll.append((frame, speech))
+            self.start_streak = self.start_streak + 1 if speech else 0
+            if self.continuing or self.start_streak * FRAME_MS >= self.config.start_trigger_ms:
+                self.utterance_id += 1
+                self.frames = [f for f, _ in self.pre_roll]
+                self.voiced_frames = sum(v for _, v in self.pre_roll)
+                self.silent_frames = 0 if speech else 1
+                self.pre_roll.clear()
+                self.continuing = False
+            return []
+
+        self.frames.append(frame)
+        self.voiced_frames += int(speech)
+        self.silent_frames = 0 if speech else self.silent_frames + 1
+        elapsed_ms = len(self.frames) * FRAME_MS
+        pause = self.silent_frames * FRAME_MS >= self.config.end_silence_ms
+        limit = elapsed_ms >= self.config.max_speech_seconds * 1000
+        if pause or limit:
+            events = self.flush("silence" if pause else "duration_limit")
+            # Start the next contiguous chunk immediately: don't lose the first
+            # syllables waiting for another start trigger after a duration split.
+            self.continuing = limit and not pause
+            return events
+
+        if (self.config.previews
+                and self.voiced_frames * FRAME_MS >= self.config.min_speech_ms
+                and elapsed_ms >= self.config.first_preview_ms
+                and elapsed_ms - self.last_preview_ms >= self.config.preview_interval_ms
+                and speech):
+            self.last_preview_ms = elapsed_ms
+            return [self._make_clip("preview")]
+        return []
