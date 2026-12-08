@@ -23,6 +23,16 @@ LANGUAGE_NAMES = {
 }
 
 
+def format_subtitle(text, max_chars=None):
+    """Normalise whitespace, preserving the full phrase unless a limit is requested."""
+
+    text = " ".join(text.split())
+
+    if max_chars is None or len(text) <= max_chars:
+        return text
+
+    return text[:max_chars].rstrip() + "…"
+
 class SubtitleOverlay(QWidget):
     """Transparent, click-through subtitle window."""
 
@@ -214,8 +224,11 @@ class SubtitleOverlay(QWidget):
 
         is_preview = event.stage == "preview"
 
-        if event.error:
-            status = "TRANSLATION UNAVAILABLE"
+        if event.error or not event.translated:
+            status = ("SOURCE ONLY · TRANSLATION UNAVAILABLE" if event.error
+                      else "SOURCE ONLY")
+            if is_preview:
+                status += "  ·  LIVE"
 
             # Explicitly show source text rather
             # than mislabelling it as translated.
@@ -242,13 +255,15 @@ class SubtitleOverlay(QWidget):
         self.status_label.setText(status)
 
         self.original_label.setText(
-            event.original
+            format_subtitle(event.original)
         )
         self.original_label.setVisible(
             show_original
         )
 
-        self.translation_label.setText(text)
+        self.translation_label.setText(
+            format_subtitle(text)
+        )
 
         if is_preview:
             foreground = "#D5E1ED"
@@ -258,7 +273,7 @@ class SubtitleOverlay(QWidget):
         self.translation_label.setStyleSheet(f"""
             color: {foreground};
             font-family: "Segoe UI";
-            font-size: 27px;
+            font-size: 22px;
             font-weight: 600;
             background: transparent;
         """)
